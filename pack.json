@@ -1,0 +1,14 @@
+{
+  "id": "agent2api-wasm-bambao",
+  "name": "Bambao",
+  "description": "Bambao 模型网关插件：邮箱密码免授权直接登录，亦支持设备码授权与凭据 JSON 导入，提供对话、流式工具调用、模型目录、余额查询与每日签到。",
+  "version": "0.1.10",
+  "protocol": 1,
+  "provider_category": "agent",
+  "providers": [
+    { "id": "bambao", "label": "Bambao", "order": 90, "default_enabled": true }
+  ],
+  "entry": { "wasm32-unknown-unknown": "bambao.wasm" },
+  "icons": "assets",
+  "homepage": "https://github.com/aimod-cc/Agent2API"
+}

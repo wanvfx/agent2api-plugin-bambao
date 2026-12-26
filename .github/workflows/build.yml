@@ -1,0 +1,28 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build plugin package
+        run: node scripts/build.mjs
+      - name: Verify ABI contract
+        run: node scripts/verify-abi.mjs
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent2api-wasm-bambao
+          path: dist/*.zip*
