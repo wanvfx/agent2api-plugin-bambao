@@ -29,7 +29,52 @@ fn metadata() -> Value {
             "description": "Bambao 每日签到，领取积分（积分用于模型调用计费）",
             "daily": true, "modes": ["checkin"]
         },
-        "default_models": models::default_models()
+        "default_models": models::default_models(),
+        // ── 错误处理规则（覆盖宿主默认规则）────────────────────────────────
+        // 不声明时走宿主内置的 global transient 规则：`retry_then_switch` +
+        // `scope: model`，实测会把 Bambao 的 502 当成「瞬时故障」，
+        // 逐个账号重试 15 次、耗时 94 秒后才发现是模型级故障（2027-01-01 日志）。
+        //
+        // 关键区分：Bambao 的 502/503 绝大多数是**模型级**（Bambao 到它自己的上游
+        // 出问题），换账号无效。所以这里全部标 `return_error`，快速失败。
+        "error_rules": [
+            {
+                "id": "bambao_upstream_forbidden",
+                "name": "上游拒绝访问",
+                "reason": "Bambao 到其上游的访问被拒绝，换账号无效",
+                "kind": "unsupported",
+                "statuses": [502],
+                "action": "return_error",
+                "cooldown": "none",
+                "scope": "model"
+            },
+            {
+                "id": "bambao_upstream_auth_failed",
+                "name": "上游认证失败",
+                "reason": "Bambao 到其上游的认证失败，账号侧无法修复",
+                "kind": "auth",
+                "statuses": [502],
+                "action": "return_error",
+                "cooldown": "none",
+                "scope": "model"
+            },
+            {
+                "id": "bambao_no_healthy_account",
+                "name": "无可用上游账号",
+                "reason": "Bambao 侧上游账号池耗尽，冷却 5 分钟后重试",
+                "kind": "quota",
+                "statuses": [503],
+                "code": "no_healthy_account",
+                "action": "return_error",
+                "cooldown": "fixed",
+                "fallbackSeconds": 300,
+                "scope": "model"
+            }
+        ],
+        "error_classifications": [
+            { "kind": "unsupported", "statuses": [502], "hardStop": true },
+            { "kind": "quota", "codes": ["no_healthy_account"], "hardStop": false }
+        ]
     })
 }
 
@@ -54,7 +99,7 @@ fn handle(method: &str, params: Value) -> Result<Value> {
         "login.start" => login::start(&params),
         "login.poll" => login::poll(&params),
         "login.cancel" => Ok(Value::Null),
-        "models.list" => models::cached(),
+        "models.list" => models::list(),
         "models.refresh" => models::refresh(params["force"].as_bool().unwrap_or(false)),
         "usage.query" => usage::query(),
         "checkin.claim" => usage::checkin(),

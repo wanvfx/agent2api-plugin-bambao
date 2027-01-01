@@ -76,6 +76,57 @@ check("capabilities.refresh = true", meta?.capabilities?.refresh === true);
 check("capabilities.checkin = true", meta?.capabilities?.checkin === true);
 check("default_models 非空", Array.isArray(meta?.default_models) && meta.default_models.length > 0, `${meta?.default_models?.length} 个`);
 
+// 1.1 模型目录必须与 Bambao 服务端当前目录一致（2027-01-01 实测 9 个）。
+//     服务端增删模型后要同步改 src/models.rs 的 default_models()，否则会：
+//       · 残留已下线模型 → 用户选了必然调用失败（比缺失更危险）
+//       · 缺少新增模型   → 用户想用却看不到
+const EXPECT_MODELS = [
+  "Bambao-Free",
+  "claude-haiku-5-5",
+  "claude-opus-5-5",
+  "claude-sonnet-5-5",
+  "deepseek-v4.1-flash-1017",
+  "deepseek-v4.1-flash-1214",
+  "glm-5.3-flash",
+  "gpt-6.1-sol",
+  "gpt-6.3-astra",
+];
+const FORBIDDEN_MODELS = ["claude-sonnet-5", "claude-sonnet-5-5-thinking"];
+const gotIds = (meta?.default_models ?? []).map((m) => m.id);
+check(
+  `default_models 覆盖全部 ${EXPECT_MODELS.length} 个服务端模型`,
+  EXPECT_MODELS.every((id) => gotIds.includes(id)),
+  `缺: ${EXPECT_MODELS.filter((id) => !gotIds.includes(id)).join(",") || "无"}`,
+);
+check(
+  "default_models 不含已下线模型",
+  FORBIDDEN_MODELS.every((id) => !gotIds.includes(id)),
+  `残留: ${FORBIDDEN_MODELS.filter((id) => gotIds.includes(id)).join(",") || "无"}`,
+);
+check("default_models 数量 = 9", gotIds.length === EXPECT_MODELS.length, `${gotIds.length} 个`);
+// 每个模型都要有友好的 name（不能退化成 id）
+const badNames = (meta?.default_models ?? []).filter((m) => !m.name || m.name === m.id);
+check("default_models 都有友好显示名", badNames.length === 0, badNames.map((m) => m.id).join(","));
+
+// 1.2 错误处理规则：不声明时宿主会用 global transient 规则把 502 当瞬时故障，
+//     逐个账号重试 15 次、耗时 94 秒（2027-01-01 日志实测）。
+const rules = meta?.error_rules ?? [];
+check("声明了 error_rules", rules.length > 0, `${rules.length} 条`);
+const ruleIds = rules.map((r) => r.id);
+check("含上游拒绝访问规则", ruleIds.includes("bambao_upstream_forbidden"));
+check("含上游认证失败规则", ruleIds.includes("bambao_upstream_auth_failed"));
+check("含无可用账号规则", ruleIds.includes("bambao_no_healthy_account"));
+check(
+  "502 规则不重试不换账号（return_error）",
+  rules.filter((r) => (r.statuses ?? []).includes(502)).every((r) => r.action === "return_error"),
+  rules.filter((r) => (r.statuses ?? []).includes(502)).map((r) => `${r.id}=${r.action}`).join(","),
+);
+check(
+  "503 无可用账号规则带冷却",
+  rules.some((r) => r.id === "bambao_no_healthy_account" && r.cooldown === "fixed" && (r.fallbackSeconds ?? 0) > 0),
+);
+check("声明了 error_classifications", (meta?.error_classifications ?? []).length > 0);
+
 // 2. ping / provider.info
 check("ping", invoke("ping").result === true);
 const info = invoke("provider.info");

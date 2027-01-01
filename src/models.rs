@@ -2,23 +2,68 @@ use agent2api_wasm_sdk::{self as sdk, json, Error, Result, Value};
 
 use super::{account, upstream};
 
-/// 静态兜底模型（与 Bambao r0.52.13 网关目录一致）。
+/// 静态兜底模型（对齐 Bambao 服务端 2027-01-01 目录，共 9 个）。
+///
+/// ⚠️ **只在「远程目录拉取失败」或「冷启动缓存为空」时使用**，宿主会在拿到远程目录后覆盖。
+/// 服务端增删模型后**必须同步这里**，否则会出现：
+///   · 残留已下线模型 —— 用户选了必然调用失败（比缺失更危险）
+///   · 缺少新增模型 —— 用户想用却看不到
+/// 每次改完请跑 `scripts/verify-abi.mjs` 的目录断言。
 pub fn default_models() -> Value {
     json!([
-        { "id": "Bambao-Free", "name": "Bambao Free", "context_length": 800000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
-        { "id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
-        { "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
-        { "id": "claude-sonnet-5", "name": "Claude Sonnet 5", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
-        { "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
-        { "id": "claude-sonnet-5-5-thinking", "name": "Claude Sonnet 5.5 Thinking", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
-        { "id": "deepseek-v4.1-flash-1017", "name": "DeepSeek V4.1 Flash", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
-        { "id": "glm-5.3-flash", "name": "GLM 5.3 Flash", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true }
+        { "id": "Bambao-Free",              "name": "Bambao Free",               "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
+        { "id": "claude-haiku-5-5",         "name": "Claude Haiku 5.5",          "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
+        { "id": "claude-opus-5-5",          "name": "Claude Opus 5.5",           "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
+        { "id": "claude-sonnet-5-5",        "name": "Claude Sonnet 5.5",         "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
+        { "id": "deepseek-v4.1-flash-1017", "name": "DeepSeek V4.1 Flash (1017)", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
+        { "id": "deepseek-v4.1-flash-1214", "name": "DeepSeek V4.1 Flash (1214)", "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
+        { "id": "glm-5.3-flash",            "name": "GLM 5.3 Flash",             "context_length": 1000000, "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
+        { "id": "gpt-6.1-sol",              "name": "GPT 6.1 Sol",               "context_length": 270000,  "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true },
+        { "id": "gpt-6.3-astra",            "name": "GPT 6.3 Astra",             "context_length": 270000,  "maxTokens": 64000, "supportsToolCall": true, "supportsImages": true, "supportsReasoning": true }
     ])
+}
+
+/// 模型 id → 友好显示名。
+///
+/// Bambao 服务端的 `/api/v1/gateway/config` **不返回 `name` 字段**（实测 2027-01-01），
+/// 插件原先直接用 id 兜底，面板上就显示成 `deepseek-v4.1-flash-1214` 这种原始 id。
+/// 这里补一份映射表，未命中的仍用 id（新模型不会出错）。
+fn friendly_name(id: &str) -> String {
+    let mapped = match id {
+        "Bambao-Free"              => "Bambao Free",
+        "claude-haiku-5-5"         => "Claude Haiku 5.5",
+        "claude-opus-5-5"          => "Claude Opus 5.5",
+        "claude-sonnet-5-5"        => "Claude Sonnet 5.5",
+        "deepseek-v4.1-flash-1017" => "DeepSeek V4.1 Flash (1017)",
+        "deepseek-v4.1-flash-1214" => "DeepSeek V4.1 Flash (1214)",
+        "glm-5.3-flash"            => "GLM 5.3 Flash",
+        "gpt-6.1-sol"              => "GPT 6.1 Sol",
+        "gpt-6.3-astra"            => "GPT 6.3 Astra",
+        _ => return id.to_string(),
+    };
+    mapped.to_string()
 }
 
 pub fn cached() -> Result<Value> {
     let list = sdk::catalog::cached()?;
     Ok(if list.is_object() { list } else { json!({ "models": [], "meta": { "remote": false, "refreshed_at": 0 } }) })
+}
+
+/// `models.list`：先读缓存，缓存为空时回退静态兜底。
+///
+/// 关键：**绝不能返回空目录**。宿主的 `rpc_cache` 会把「已确认的空目录」也持久化
+/// （见宿主 `rpc_cache.rs` 的 `restore()`：`// 已确认的空目录也恢复，不复活静态或上次模型`），
+/// 一旦写进去，静态兜底就再也用不上了，用户会看到「插件有账号但没有模型」。
+pub fn list() -> Result<Value> {
+    let cached = cached()?;
+    let has_models = cached["models"].as_array().is_some_and(|items| !items.is_empty());
+    if has_models {
+        return Ok(cached);
+    }
+    Ok(json!({
+        "models": default_models(),
+        "meta": { "remote": false, "refreshed_at": 0, "fallback": true }
+    }))
 }
 
 /// 模型 ID 直接可用（Bambao 目录 ID 即网关模型 ID），无需额外映射。
@@ -29,7 +74,12 @@ pub fn wire_id(requested: &str) -> String {
 fn model(item: &Value) -> Option<Value> {
     let id = item["id"].as_str()?.trim();
     if id.is_empty() { return None; }
-    let name = item["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(id);
+    // 服务端不返回 name，命中映射表就用友好名，否则退回 id（新模型不会出错）。
+    let name = item["name"].as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| friendly_name(id));
     let mut value = json!({
         "id": id, "name": name,
         "supportsToolCall": true,
